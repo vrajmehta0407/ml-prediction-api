@@ -1,0 +1,28 @@
+[Unit]
+Description=Predictify FastAPI ML Prediction Service
+After=network.target
+
+[Service]
+Type=simple
+User=predictapi
+Group=predictapi
+WorkingDirectory=/opt/predict-api
+EnvironmentFile=/etc/predict-api.env
+ExecStart=/opt/predict-api/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2 --proxy-headers
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadOnlyPaths=/opt/predict-api
+
+# Logs go to journald as single-line JSON
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=predict-api
+
+[Install]
+WantedBy=multi-user.target
