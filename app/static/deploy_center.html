@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Deploy Center — Predictify</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header id="app-header"></header>
+
+  <main class="wrap">
+    <section class="page-head">
+      <div>
+        <h1>AWS &amp; Ops Readiness Center</h1>
+        <p>Inspect redacted runtime environment settings, track your production checklist, and generate EC2/Nginx/Certbot commands.</p>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card A2">
+        <small>Live Runtime · GET /ops/config</small>
+        <h3>Environment &amp; Container Readiness</h3>
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <tbody id="ops-tbody">
+              <tr><td>Loading configuration...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card B2">
+        <small>Production Go-Live Checklist (Saved Locally)</small>
+        <h3>8-Step EC2 Verification</h3>
+        <div id="checklist-box" style="margin-top:8px;display:flex;flex-direction:column;gap:8px"></div>
+        <div class="btn-row">
+          <button class="btn sm ghost" id="reset-checks" type="button">Reset Checklist</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card S" style="margin-top:16px">
+      <small>Deployment Command Builder</small>
+      <h3>Generate Exact Server &amp; TLS Commands</h3>
+      <div class="grid-4" style="margin-top:8px">
+        <div>
+          <label class="fl" for="dc-ip">EC2 Elastic IP</label>
+          <input class="f" id="dc-ip" value="54.123.45.67">
+        </div>
+        <div>
+          <label class="fl" for="dc-domain">Domain Name</label>
+          <input class="f" id="dc-domain" value="api.example.com">
+        </div>
+        <div>
+          <label class="fl" for="dc-key">SSH Key Path</label>
+          <input class="f" id="dc-key" value="predictify-key.pem">
+        </div>
+        <div>
+          <label class="fl" for="dc-email">TLS / Alert Email</label>
+          <input class="f" id="dc-email" value="you@example.com">
+        </div>
+      </div>
+      <pre id="deploy-commands" style="margin-top:12px"></pre>
+      <div class="btn-row">
+        <button class="btn sm" id="copy-deploy" type="button">Copy Commands</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    Predictify.renderHeader('/deploy-center');
+
+    const CHECKLIST = [
+      { id: 'sg', label: 'Security group locks port 22 to MY_IP/32 and opens 80/443' },
+      { id: 'ec2', label: 'EC2 t3.small (Ubuntu 22.04) launched with Elastic IP attached' },
+      { id: 'setup', label: 'Ran sudo bash deploy/setup.sh (Python 3.11 venv + predictapi user)' },
+      { id: 'env', label: 'Set strong API_KEY in /etc/predict-api.env (chmod 640)' },
+      { id: 'systemd', label: 'Confirmed systemctl status predict-api is active after reboot' },
+      { id: 'tls', label: 'Enabled Let’s Encrypt HTTPS via certbot --nginx + renew dry-run' },
+      { id: 'alarm', label: 'Configured CloudWatch $20 USD billing alarm & EC2 status check' },
+      { id: 'smoke', label: 'Verified HTTPS /health and /predict end-to-end' },
+    ];
+
+    function renderChecklist() {
+      const saved = JSON.parse(localStorage.getItem('predictify_deploy_checks') || '{}');
+      const box = document.getElementById('checklist-box');
+      box.innerHTML = CHECKLIST.map((item) => `
+        <label style="display:flex;gap:10px;align-items:center;font-size:14px;cursor:pointer">
+          <input type="checkbox" data-cid="${item.id}" ${saved[item.id] ? 'checked' : ''}>
+          <span>${Predictify.escapeHtml(item.label)}</span>
+        </label>
+      `).join('');
+
+      box.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const next = JSON.parse(localStorage.getItem('predictify_deploy_checks') || '{}');
+          next[cb.dataset.cid] = cb.checked;
+          localStorage.setItem('predictify_deploy_checks', JSON.stringify(next));
+        });
+      });
+    }
+
+    function updateCommands() {
+      const ip = document.getElementById('dc-ip').value.trim() || '<ELASTIC_IP>';
+      const domain = document.getElementById('dc-domain').value.trim() || '<DOMAIN>';
+      const key = document.getElementById('dc-key').value.trim() || 'predictify-key.pem';
+      const email = document.getElementById('dc-email').value.trim() || 'you@example.com';
+
+      document.getElementById('deploy-commands').textContent =
+`# 1. Upload repository to EC2
+scp -i ${key} -r . ubuntu@${ip}:~/p1_ml_prediction_api
+
+# 2. SSH and run idempotent server bootstrap
+ssh -i ${key} ubuntu@${ip}
+cd ~/p1_ml_prediction_api && sudo bash deploy/setup.sh
+
+# 3. Provision production API key (never committed to git)
+sudo sed -i "s/^API_KEY=.*/API_KEY=$(openssl rand -hex 32)/" /etc/predict-api.env
+sudo systemctl restart predict-api
+
+# 4. Enable HTTPS via Let's Encrypt
+sudo sed -i "s/server_name _;/server_name ${domain};/" /etc/nginx/sites-available/predict-api
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d ${domain} --non-interactive --agree-tos -m ${email} --redirect
+sudo certbot renew --dry-run
+
+# 5. Reboot & verify production endpoint
+sudo reboot
+curl -s https://${domain}/health`;
+    }
+
+    async function loadOpsConfig() {
+      const res = await fetch('/ops/config');
+      if (!res.ok) return;
+      const cfg = await res.json();
+      const rows = [
+        ['App Name', cfg.app_name],
+        ['Environment (APP_ENV)', cfg.app_env],
+        ['Model Version / Features', `${cfg.model_version} (${cfg.feature_count} features)`],
+        ['Model Path', cfg.model_path],
+        ['Model Loaded', cfg.model_loaded ? 'Yes (in memory)' : 'No'],
+        ['X-API-Key Auth', cfg.api_key_enabled ? 'Enforced (redacted)' : 'Disabled (open demo)'],
+        ['Max Batch Size', cfg.max_batch_size],
+        ['Log Level', cfg.log_level],
+        ['Python / scikit-learn', `${cfg.python_version} / ${cfg.scikit_learn_version}`],
+        ['Uptime', Predictify.formatDuration(cfg.uptime_seconds)],
+      ];
+      document.getElementById('ops-tbody').innerHTML = rows.map(([k, v]) => `
+        <tr><td><strong>${Predictify.escapeHtml(k)}</strong></td><td><code>${Predictify.escapeHtml(v)}</code></td></tr>
+      `).join('');
+    }
+
+    ['dc-ip', 'dc-domain', 'dc-key', 'dc-email'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', updateCommands);
+    });
+
+    document.getElementById('reset-checks').addEventListener('click', () => {
+      localStorage.removeItem('predictify_deploy_checks');
+      renderChecklist();
+      Predictify.showToast('Checklist reset');
+    });
+
+    document.getElementById('copy-deploy').addEventListener('click', async () => {
+      await navigator.clipboard.writeText(document.getElementById('deploy-commands').textContent);
+      Predictify.showToast('Deployment commands copied');
+    });
+
+    renderChecklist();
+    updateCommands();
+    loadOpsConfig();
+  </script>
+</body>
+</html>

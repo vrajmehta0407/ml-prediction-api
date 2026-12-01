@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>API Console — Predictify</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header id="app-header"></header>
+
+  <main class="wrap">
+    <section class="page-head">
+      <div>
+        <h1>Interactive API &amp; Auth Console</h1>
+        <p>Execute any Predictify endpoint live, inspect headers like <code>X-Process-Time-Ms</code>, and generate ready-to-run client snippets.</p>
+      </div>
+      <div class="btn-row" style="margin-top:0">
+        <a class="btn sm ghost" href="/docs" target="_blank" rel="noopener">Open Swagger (/docs)</a>
+        <a class="btn sm ghost" href="/redoc" target="_blank" rel="noopener">Open ReDoc (/redoc)</a>
+      </div>
+    </section>
+
+    <div class="grid-2" style="grid-template-columns: 1.15fr 1fr;">
+      <div class="card B2">
+        <small>Request Builder</small>
+        <h3>Choose Endpoint &amp; Payload</h3>
+        <div class="grid-2">
+          <div>
+            <label class="fl" for="ep-select">Endpoint</label>
+            <select class="f" id="ep-select">
+              <option value="POST /predict">POST /predict (32-feature array)</option>
+              <option value="POST /predict/named">POST /predict/named (feature map)</option>
+              <option value="POST /predict/batch">POST /predict/batch (multi-row)</option>
+              <option value="POST /model/sensitivity">POST /model/sensitivity (what-if sweep)</option>
+              <option value="GET /health">GET /health</option>
+              <option value="GET /ready">GET /ready</option>
+              <option value="GET /live">GET /live</option>
+              <option value="GET /model/info">GET /model/info</option>
+              <option value="GET /api/telemetry">GET /api/telemetry</option>
+              <option value="GET /metrics">GET /metrics (Prometheus)</option>
+              <option value="GET /ops/config">GET /ops/config</option>
+            </select>
+          </div>
+          <div>
+            <label class="fl" for="ep-key">Override X-API-Key (optional)</label>
+            <input class="f" id="ep-key" type="password" placeholder="Uses top-bar key if empty">
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn sm ghost" id="load-valid" type="button">Load Valid 32-Feature Sample</button>
+          <button class="btn sm ghost" id="load-invalid" type="button">Load Invalid (Trigger 422)</button>
+          <button class="btn" id="send-req" type="button">Send Request</button>
+        </div>
+
+        <label class="fl" for="ep-body">JSON Request Body</label>
+        <textarea class="f" id="ep-body" rows="13"></textarea>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="card S">
+          <small>Live Response</small>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <h3 style="margin:6px 0">Output</h3>
+            <span class="ok" id="resp-badge">ready</span>
+          </div>
+          <div class="out-sub" id="resp-headers">Send a request to inspect status and latency headers.</div>
+          <pre id="resp-out" style="max-height:270px;overflow-y:auto">{}</pre>
+        </div>
+
+        <div class="card A">
+          <small>Client Code Generator</small>
+          <div class="topbar-row" style="justify-content:space-between">
+            <h3 style="margin:6px 0">Copyable Snippet</h3>
+            <div class="btn-row" style="margin-top:0">
+              <button class="btn sm" type="button" data-lang="curl">cURL</button>
+              <button class="btn sm" type="button" data-lang="python">Python</button>
+              <button class="btn sm" type="button" data-lang="js">JS fetch</button>
+            </div>
+          </div>
+          <pre id="code-snippet" style="max-height:200px;overflow-y:auto"></pre>
+          <button class="btn sm" id="copy-code" type="button">Copy Snippet</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    Predictify.renderHeader('/api-console');
+
+    let modelInfo = null;
+    let sampleVector = [];
+    let codeLang = 'curl';
+
+    async function ensureSamples() {
+      if (!modelInfo) {
+        modelInfo = await (await fetch('/model/info')).json();
+      }
+      if (!sampleVector.length) {
+        const s = await (await fetch('/api/sample?preset=low_risk')).json();
+        sampleVector = s.features || [];
+      }
+    }
+
+    function buildDefaultBody(selection) {
+      if (selection === 'POST /predict') {
+        return JSON.stringify({ features: sampleVector, threshold: 0.5 }, null, 2);
+      }
+      if (selection === 'POST /predict/named') {
+        const named = {};
+        (modelInfo?.features || []).forEach((name, idx) => {
+          named[name] = sampleVector[idx] ?? 0;
+        });
+        return JSON.stringify({ features: named, threshold: 0.5 }, null, 2);
+      }
+      if (selection === 'POST /predict/batch') {
+        const high = modelInfo?.presets?.high_risk || sampleVector;
+        return JSON.stringify({ rows: [sampleVector, high], threshold: 0.5 }, null, 2);
+      }
+      if (selection === 'POST /model/sensitivity') {
+        const topFeat = modelInfo?.feature_importances?.[0]?.name || 'days_since_last_login';
+        return JSON.stringify({
+          base_features: sampleVector,
+          feature_name: topFeat,
+          steps: 12,
+        }, null, 2);
+      }
+      return '';
+    }
+
+    function renderSnippet() {
+      const sel = document.getElementById('ep-select').value;
+      const [method, path] = sel.split(' ');
+      const url = `${window.location.origin}${path}`;
+      const bodyText = document.getElementById('ep-body').value.trim();
+      const key = document.getElementById('ep-key').value.trim() || Predictify.getApiKey();
+
+      if (codeLang === 'curl') {
+        const lines = [`curl -X ${method} "${url}"`];
+        if (key) lines.push(`  -H "X-API-Key: ${key}"`);
+        if (method === 'POST') {
+          lines.push(`  -H "Content-Type: application/json"`);
+          lines.push(`  -d '${bodyText.replace(/\s+/g, ' ')}'`);
+        }
+        document.getElementById('code-snippet').textContent = lines.join(' \\\n');
+      } else if (codeLang === 'python') {
+        const headers = key ? `{"X-API-Key": "${key}"}` : `{}`;
+        if (method === 'POST') {
+          document.getElementById('code-snippet').textContent =
+`import httpx
+
+resp = httpx.post(
+    "${url}",
+    headers=${headers},
+    json=${bodyText || '{}'},
+)
+print(resp.status_code, resp.json())`;
+        } else {
+          document.getElementById('code-snippet').textContent =
+`import httpx
+
+resp = httpx.get("${url}", headers=${headers})
+print(resp.status_code, resp.text)`;
+        }
+      } else {
+        const headers = {};
+        if (key) headers['X-API-Key'] = key;
+        if (method === 'POST') headers['Content-Type'] = 'application/json';
+        document.getElementById('code-snippet').textContent =
+`const res = await fetch("${url}", {
+  method: "${method}",
+  headers: ${JSON.stringify(headers)}${method === 'POST' ? `,\n  body: JSON.stringify(${bodyText || '{}'})` : ''}
+});
+console.log(res.status, await res.text());`;
+      }
+    }
+
+    document.getElementById('ep-select').addEventListener('change', async () => {
+      await ensureSamples();
+      const sel = document.getElementById('ep-select').value;
+      document.getElementById('ep-body').value = buildDefaultBody(sel);
+      renderSnippet();
+    });
+
+    document.getElementById('ep-body').addEventListener('input', renderSnippet);
+    document.getElementById('ep-key').addEventListener('input', renderSnippet);
+
+    document.getElementById('load-valid').addEventListener('click', async () => {
+      await ensureSamples();
+      const sel = document.getElementById('ep-select').value;
+      document.getElementById('ep-body').value = buildDefaultBody(sel);
+      renderSnippet();
+    });
+
+    document.getElementById('load-invalid').addEventListener('click', () => {
+      document.getElementById('ep-select').value = 'POST /predict';
+      document.getElementById('ep-body').value = JSON.stringify({ features: [1.0, 2.0] }, null, 2);
+      renderSnippet();
+    });
+
+    document.querySelectorAll('[data-lang]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        codeLang = btn.dataset.lang;
+        renderSnippet();
+      });
+    });
+
+    document.getElementById('copy-code').addEventListener('click', async () => {
+      await navigator.clipboard.writeText(document.getElementById('code-snippet').textContent);
+      Predictify.showToast('Snippet copied to clipboard');
+    });
+
+    document.getElementById('send-req').addEventListener('click', async () => {
+      const sel = document.getElementById('ep-select').value;
+      const [method, path] = sel.split(' ');
+      const headers = {};
+      const overrideKey = document.getElementById('ep-key').value.trim();
+      const effectiveKey = overrideKey || Predictify.getApiKey();
+      if (effectiveKey) headers['X-API-Key'] = effectiveKey;
+
+      const fetchOpts = { method, headers };
+      if (method === 'POST') {
+        headers['Content-Type'] = 'application/json';
+        fetchOpts.body = document.getElementById('ep-body').value;
+      }
+
+      const t0 = performance.now();
+      const res = await fetch(path, fetchOpts);
+      const rtt = (performance.now() - t0).toFixed(1);
+      const serverTime = res.headers.get('X-Process-Time-Ms') || '—';
+
+      document.getElementById('resp-badge').textContent = `${res.status} ${res.statusText}`;
+      document.getElementById('resp-headers').textContent =
+        `Client RTT: ${rtt} ms · Server X-Process-Time-Ms: ${serverTime} ms`;
+
+      const raw = await res.text();
+      try {
+        document.getElementById('resp-out').textContent = JSON.stringify(JSON.parse(raw), null, 2);
+      } catch (_err) {
+        document.getElementById('resp-out').textContent = raw;
+      }
+    });
+
+    (async () => {
+      await ensureSamples();
+      document.getElementById('ep-body').value = buildDefaultBody('POST /predict');
+      renderSnippet();
+    })();
+  </script>
+</body>
+</html>

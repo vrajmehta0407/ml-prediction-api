@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Monitoring &amp; Telemetry — Predictify</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header id="app-header"></header>
+
+  <main class="wrap">
+    <section class="page-head">
+      <div>
+        <h1>Live Telemetry &amp; Monitoring</h1>
+        <p>Real-time request percentiles (p50/p95/p99), error rates, prediction audit history, and Prometheus metrics.</p>
+      </div>
+      <div class="btn-row" style="margin-top:0">
+        <button class="btn sm" id="burst-btn" type="button">Run 10x Load Burst</button>
+        <button class="btn sm teal" id="refresh-btn" type="button">Refresh</button>
+        <button class="btn sm ghost" id="auto-btn" type="button">Auto: 3s ON</button>
+        <button class="btn sm ghost" id="export-tel" type="button">Export JSON</button>
+        <button class="btn sm ghost" id="clear-tel" type="button">Reset</button>
+      </div>
+    </section>
+
+    <section class="grid-4">
+      <div class="card A"><small>Total Requests</small><div class="kpi" id="t-total">0</div></div>
+      <div class="card X"><small>p50 / p95 / p99 Latency</small><div class="kpi" id="t-lat" style="font-size:22px">—</div></div>
+      <div class="card B"><small>Error Rate</small><div class="kpi" id="t-err">0%</div></div>
+      <div class="card A2"><small>Service Uptime</small><div class="kpi" id="t-up">0s</div></div>
+    </section>
+
+    <section class="grid-2" style="margin-top:16px">
+      <div class="card B2">
+        <small>Endpoint &amp; Status Breakdown</small>
+        <h3>Traffic Distribution</h3>
+        <div id="status-bars" style="margin-top:10px"></div>
+        <h3 style="margin-top:18px">Top Endpoints</h3>
+        <div id="endpoint-bars" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card S">
+        <small>Prediction Audit Trail · GET /api/history</small>
+        <h3>Recent Inference Outcomes</h3>
+        <div class="tbl-wrap" style="max-height:300px;overflow-y:auto">
+          <table class="tbl">
+            <thead>
+              <tr><th>Time</th><th>Source</th><th>Outcome</th><th>Prob</th><th>Rows</th><th>Latency</th></tr>
+            </thead>
+            <tbody id="history-tbody">
+              <tr><td colspan="6">No predictions recorded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card S" style="margin-top:16px">
+      <div class="topbar-row" style="justify-content:space-between">
+        <div>
+          <small>Live Ring Buffer · GET /api/telemetry</small>
+          <h3>Recent HTTP Requests</h3>
+        </div>
+        <input class="search" id="log-filter" style="max-width:340px" placeholder="Filter by path or status code (e.g. 422, /predict)..." aria-label="Filter logs">
+      </div>
+      <div class="tbl-wrap" style="max-height:360px;overflow-y:auto">
+        <table class="tbl">
+          <thead>
+            <tr><th>Timestamp (UTC)</th><th>Method</th><th>Path</th><th>Status</th><th>Latency (ms)</th></tr>
+          </thead>
+          <tbody id="req-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    Predictify.renderHeader('/monitoring');
+
+    let latestTelemetry = null;
+    let autoRefresh = true;
+
+    function renderBars(containerId, counts) {
+      const entries = Object.entries(counts || {});
+      const el = document.getElementById(containerId);
+      if (!entries.length) {
+        el.innerHTML = '<p>No traffic recorded yet.</p>';
+        return;
+      }
+      const maxVal = Math.max(...entries.map(([, v]) => v), 1);
+      el.innerHTML = entries.map(([label, count]) => `
+        <div class="hbar">
+          <code>${Predictify.escapeHtml(label)}</code>
+          <div class="hbar-track"><div class="hbar-fill" style="width:${Math.max(8, Math.round((count / maxVal) * 100))}%"></div></div>
+          <strong>${count}</strong>
+        </div>
+      `).join('');
+    }
+
+    function renderRequestRows() {
+      const needle = document.getElementById('log-filter').value.trim().toLowerCase();
+      const rows = (latestTelemetry?.recent_requests || []).filter((r) =>
+        !needle ||
+        r.path.toLowerCase().includes(needle) ||
+        String(r.status_code).includes(needle) ||
+        r.method.toLowerCase().includes(needle)
+      );
+      document.getElementById('req-tbody').innerHTML = rows.length
+        ? rows.map((r) => `
+          <tr>
+            <td><code>${r.timestamp.slice(11, 23)}</code></td>
+            <td><strong>${r.method}</strong></td>
+            <td><code>${Predictify.escapeHtml(r.path)}</code></td>
+            <td><span class="${r.status_code >= 400 ? 'badge-high' : 'badge-low'}">${r.status_code}</span></td>
+            <td>${r.latency_ms.toFixed(2)} ms</td>
+          </tr>
+        `).join('')
+        : '<tr><td colspan="5">No matching requests.</td></tr>';
+    }
+
+    async function refreshAll() {
+      const [telRes, histRes] = await Promise.all([
+        fetch('/api/telemetry'),
+        fetch('/api/history?limit=40'),
+      ]);
+      if (telRes.ok) {
+        latestTelemetry = await telRes.json();
+        document.getElementById('t-total').textContent = latestTelemetry.total_requests;
+        const l = latestTelemetry.latency_ms;
+        document.getElementById('t-lat').textContent = `${l.p50.toFixed(1)} / ${l.p95.toFixed(1)} / ${l.p99.toFixed(1)} ms`;
+        document.getElementById('t-err').textContent = `${latestTelemetry.error_rate_pct}%`;
+        document.getElementById('t-up').textContent = Predictify.formatDuration(latestTelemetry.uptime_seconds);
+        renderBars('status-bars', latestTelemetry.status_counts);
+        renderBars('endpoint-bars', latestTelemetry.endpoint_counts);
+        renderRequestRows();
+      }
+      if (histRes.ok) {
+        const hist = await histRes.json();
+        const items = hist.items || [];
+        document.getElementById('history-tbody').innerHTML = items.length
+          ? items.map((h) => `
+            <tr>
+              <td><code>${h.timestamp.slice(11, 19)}</code></td>
+              <td><code>${Predictify.escapeHtml(h.source)}</code></td>
+              <td><strong>${Predictify.escapeHtml(h.label)}</strong></td>
+              <td>${(h.probability * 100).toFixed(1)}%</td>
+              <td>${h.row_count}</td>
+              <td>${h.latency_ms.toFixed(2)} ms</td>
+            </tr>
+          `).join('')
+          : '<tr><td colspan="6">No predictions recorded yet.</td></tr>';
+      }
+    }
+
+    document.getElementById('log-filter').addEventListener('input', renderRequestRows);
+    document.getElementById('refresh-btn').addEventListener('click', refreshAll);
+
+    document.getElementById('auto-btn').addEventListener('click', (e) => {
+      autoRefresh = !autoRefresh;
+      e.target.textContent = autoRefresh ? 'Auto: 3s ON' : 'Auto: PAUSED';
+    });
+
+    document.getElementById('clear-tel').addEventListener('click', async () => {
+      await fetch('/api/telemetry', { method: 'DELETE' });
+      Predictify.showToast('Telemetry counters cleared');
+      refreshAll();
+    });
+
+    document.getElementById('export-tel').addEventListener('click', () => {
+      if (!latestTelemetry) return;
+      const blob = new Blob([JSON.stringify(latestTelemetry, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'predictify_telemetry.json';
+      a.click();
+    });
+
+    document.getElementById('burst-btn').addEventListener('click', async (e) => {
+      const btn = e.target;
+      btn.disabled = true;
+      btn.textContent = 'Running 10x burst...';
+      try {
+        const sample = await (await fetch('/api/sample?preset=random')).json();
+        await Promise.all(
+          Array.from({ length: 10 }, () =>
+            Predictify.apiFetch('/predict', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ features: sample.features }),
+            })
+          )
+        );
+        Predictify.showToast('10 concurrent predictions completed');
+        await refreshAll();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Run 10x Load Burst';
+      }
+    });
+
+    refreshAll();
+    setInterval(() => { if (autoRefresh) refreshAll(); }, 3000);
+  </script>
+</body>
+</html>

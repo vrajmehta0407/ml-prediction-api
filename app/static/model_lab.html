@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Model Lab — Predictify</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header id="app-header"></header>
+
+  <main class="wrap">
+    <section class="page-head">
+      <div>
+        <h1>Model Lab &amp; Explainability</h1>
+        <p>Inspect holdout validation metrics, confusion matrix, 32-feature importances, and run live what-if sensitivity curves.</p>
+      </div>
+    </section>
+
+    <section class="grid-4" id="kpi-row">
+      <div class="card A"><small>Accuracy</small><div class="kpi" id="m-acc">—</div></div>
+      <div class="card B"><small>F1 Score</small><div class="kpi" id="m-f1">—</div></div>
+      <div class="card A2"><small>ROC-AUC</small><div class="kpi" id="m-auc">—</div></div>
+      <div class="card X"><small>Precision / Recall</small><div class="kpi" id="m-pr">—</div></div>
+    </section>
+
+    <section class="grid-2" style="margin-top:16px">
+      <div class="card B2">
+        <small>Holdout Test Evaluation</small>
+        <h3>Confusion Matrix &amp; Metadata</h3>
+        <div class="grid-2" id="cm-grid" style="margin-top:12px">
+          <div class="card A2" style="padding:14px;border-radius:18px"><small>True Negative</small><div class="kpi" id="cm-tn">—</div></div>
+          <div class="card B" style="padding:14px;border-radius:18px"><small>False Positive</small><div class="kpi" id="cm-fp">—</div></div>
+          <div class="card B" style="padding:14px;border-radius:18px"><small>False Negative</small><div class="kpi" id="cm-fn">—</div></div>
+          <div class="card A" style="padding:14px;border-radius:18px"><small>True Positive</small><div class="kpi" id="cm-tp">—</div></div>
+        </div>
+        <ul id="lab-meta" style="margin-top:14px"></ul>
+      </div>
+
+      <div class="card S">
+        <small>Live What-If Simulator · POST /model/sensitivity</small>
+        <h3>Feature Sensitivity Curve</h3>
+        <div class="grid-2" style="margin-top:8px">
+          <div>
+            <label class="fl" for="sens-feature">Feature to Sweep</label>
+            <select class="f" id="sens-feature"></select>
+          </div>
+          <div>
+            <label class="fl" for="sens-preset">Baseline Persona</label>
+            <select class="f" id="sens-preset">
+              <option value="borderline">Borderline Account</option>
+              <option value="low_risk">Low Risk Power User</option>
+              <option value="high_risk">High Risk Account</option>
+            </select>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="run-sens" type="button">Run Sensitivity Sweep</button>
+          <span class="out-sub" id="sens-meta" style="align-self:center"></span>
+        </div>
+        <div id="sens-chart" style="margin-top:14px"></div>
+      </div>
+    </section>
+
+    <section class="card S" style="margin-top:16px">
+      <div class="topbar-row" style="justify-content:space-between">
+        <div>
+          <small>RandomForest Gini Importances</small>
+          <h3>All 32 Features Ranked by Predictive Power</h3>
+        </div>
+        <div class="chips" id="imp-groups" style="margin-top:0">
+          <button class="chip on" data-grp="All" type="button">All</button>
+          <button class="chip" data-grp="Engagement" type="button">Engagement</button>
+          <button class="chip" data-grp="Usage" type="button">Usage</button>
+          <button class="chip" data-grp="Billing" type="button">Billing</button>
+          <button class="chip" data-grp="Support" type="button">Support</button>
+          <button class="chip" data-grp="Account" type="button">Account</button>
+        </div>
+      </div>
+      <div id="all-importances" class="grid-2" style="margin-top:12px"></div>
+    </section>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    Predictify.renderHeader('/model-lab');
+
+    let modelInfo = null;
+    let activeGroup = 'All';
+
+    function renderImportances() {
+      if (!modelInfo) return;
+      const items = (modelInfo.feature_importances || [])
+        .filter((item) => activeGroup === 'All' || item.group === activeGroup);
+      const maxVal = items.length ? Math.max(...items.map((i) => i.importance), 0.001) : 1;
+
+      document.getElementById('all-importances').innerHTML = items.map((item, idx) => {
+        const pct = Math.max(6, Math.round((item.importance / maxVal) * 100));
+        return `
+          <div class="hbar" style="grid-template-columns: 185px 1fr 64px;">
+            <span><strong>#${idx + 1}</strong> ${Predictify.escapeHtml(item.label)} <small style="display:inline;opacity:.6">(${item.group})</small></span>
+            <div class="hbar-track"><div class="hbar-fill" style="width:${pct}%"></div></div>
+            <code>${(item.importance * 100).toFixed(2)}%</code>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function runSensitivity() {
+      if (!modelInfo) return;
+      const featName = document.getElementById('sens-feature').value;
+      const presetName = document.getElementById('sens-preset').value;
+      const base = modelInfo.presets[presetName] || modelInfo.feature_specs.map((s) => s.default);
+
+      const res = await fetch('/model/sensitivity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          base_features: base,
+          feature_name: featName,
+          steps: 15,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return;
+
+      document.getElementById('sens-meta').textContent =
+        `${data.feature_label} (${data.min_value} → ${data.max_value}) · computed in ${data.latency_ms} ms`;
+
+      const w = 520;
+      const h = 160;
+      const pad = 22;
+      const pts = data.points;
+      const coords = pts.map((pt, i) => {
+        const x = pad + (i / (pts.length - 1)) * (w - pad * 2);
+        const y = h - pad - pt.positive_probability * (h - pad * 2);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+
+      document.getElementById('sens-chart').innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;background:rgba(124,77,255,0.06);border-radius:16px">
+          <line x1="${pad}" y1="${h / 2}" x2="${w - pad}" y2="${h / 2}" stroke="currentColor" stroke-opacity="0.25" stroke-dasharray="4 4" />
+          <polyline fill="none" stroke="#7C4DFF" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" points="${coords}" />
+          ${pts.map((pt, i) => {
+            const x = pad + (i / (pts.length - 1)) * (w - pad * 2);
+            const y = h - pad - pt.positive_probability * (h - pad * 2);
+            return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#0F3D3E"><title>${pt.value}: ${(pt.positive_probability * 100).toFixed(1)}% (${pt.label})</title></circle>`;
+          }).join('')}
+        </svg>
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin-top:6px;opacity:.78">
+          <span>${data.min_value} (${(pts[0].positive_probability * 100).toFixed(1)}%)</span>
+          <span>50% decision boundary dashed</span>
+          <span>${data.max_value} (${(pts[pts.length - 1].positive_probability * 100).toFixed(1)}%)</span>
+        </div>
+      `;
+    }
+
+    async function loadModelLab() {
+      const res = await fetch('/model/info');
+      modelInfo = await res.json();
+      const m = modelInfo.metrics;
+      document.getElementById('m-acc').textContent = `${(m.accuracy * 100).toFixed(2)}%`;
+      document.getElementById('m-f1').textContent = m.f1.toFixed(4);
+      document.getElementById('m-auc').textContent = m.roc_auc.toFixed(4);
+      document.getElementById('m-pr').textContent = `${m.precision.toFixed(2)} / ${m.recall.toFixed(2)}`;
+
+      const cm = m.confusion_matrix || [[0, 0], [0, 0]];
+      document.getElementById('cm-tn').textContent = cm[0][0];
+      document.getElementById('cm-fp').textContent = cm[0][1];
+      document.getElementById('cm-fn').textContent = cm[1][0];
+      document.getElementById('cm-tp').textContent = cm[1][1];
+
+      document.getElementById('lab-meta').innerHTML = `
+        <li>Algorithm: <strong>${Predictify.escapeHtml(modelInfo.algorithm)}</strong></li>
+        <li>Version: <code>${modelInfo.model_version}</code> · Features: <strong>${modelInfo.features.length}</strong></li>
+        <li>Training dataset: ${modelInfo.n_samples.toLocaleString()} samples · Positive base rate ${(m.positive_rate * 100).toFixed(1)}%</li>
+        <li>Trained at: <code>${modelInfo.trained_at}</code></li>
+      `;
+
+      const select = document.getElementById('sens-feature');
+      select.innerHTML = (modelInfo.feature_importances || []).map((f) =>
+        `<option value="${f.name}">${Predictify.escapeHtml(f.label)} (${f.group})</option>`
+      ).join('');
+
+      renderImportances();
+      runSensitivity();
+    }
+
+    document.querySelectorAll('#imp-groups .chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        document.querySelector('#imp-groups .chip.on').classList.remove('on');
+        chip.classList.add('on');
+        activeGroup = chip.dataset.grp;
+        renderImportances();
+      });
+    });
+
+    document.getElementById('run-sens').addEventListener('click', runSensitivity);
+    document.getElementById('sens-feature').addEventListener('change', runSensitivity);
+    document.getElementById('sens-preset').addEventListener('change', runSensitivity);
+
+    loadModelLab();
+  </script>
+</body>
+</html>

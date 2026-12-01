@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Prediction Studio — Predictify</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header id="app-header"></header>
+
+  <main class="wrap">
+    <section class="page-head">
+      <div>
+        <h1>Prediction Studio</h1>
+        <p>Configure all 32 features across 5 groups, tune decision thresholds, or score CSV batches up to 500 rows.</p>
+      </div>
+      <div class="btn-row" style="margin-top:0">
+        <button class="chip on" id="tab-single-btn" type="button">Single (32 Features)</button>
+        <button class="chip" id="tab-batch-btn" type="button">Batch &amp; CSV Scorer</button>
+      </div>
+    </section>
+
+    <!-- SINGLE PREDICTION WORKSPACE -->
+    <section id="pane-single">
+      <div class="grid-2" style="grid-template-columns: 1.55fr 1fr;">
+        <div class="card B2">
+          <div class="topbar-row" style="justify-content:space-between">
+            <div>
+              <small>32-Feature Input Matrix</small>
+              <h3 style="margin-bottom:4px">Account Feature Controls</h3>
+            </div>
+            <div class="btn-row" style="margin-top:0">
+              <button class="btn sm" type="button" data-load-preset="low_risk">Low Risk</button>
+              <button class="btn sm" type="button" data-load-preset="borderline">Borderline</button>
+              <button class="btn sm" type="button" data-load-preset="high_risk">High Risk</button>
+              <button class="btn sm ghost" type="button" data-load-preset="random">Random</button>
+            </div>
+          </div>
+
+          <div class="topbar-row" style="margin-top:12px">
+            <input class="search" id="feat-search" placeholder="Filter 32 features by name, group, or description..." aria-label="Filter features">
+            <div class="chips" id="group-chips" style="margin-top:0">
+              <button class="chip on" data-group="All" type="button">All (32)</button>
+              <button class="chip" data-group="Engagement" type="button">Engagement</button>
+              <button class="chip" data-group="Usage" type="button">Usage</button>
+              <button class="chip" data-group="Billing" type="button">Billing</button>
+              <button class="chip" data-group="Support" type="button">Support</button>
+              <button class="chip" data-group="Account" type="button">Account</button>
+            </div>
+          </div>
+
+          <div id="features-grid" class="grid-2" style="margin-top:14px">
+            <p>Loading 32-feature schema from <code>GET /model/info</code>...</p>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div class="card A">
+            <small>Live Inference · POST /predict</small>
+            <h3>Prediction Output</h3>
+            <label class="fl" for="threshold-slider" style="color:#fff">
+              Decision Threshold: <strong id="threshold-val">0.50</strong>
+            </label>
+            <input id="threshold-slider" type="range" min="0.05" max="0.95" step="0.05" value="0.50" style="width:100%;margin:6px 0">
+            <button class="btn" id="run-single" type="button" style="width:100%">Run Prediction (32 features)</button>
+
+            <div class="out" id="single-label" aria-live="polite">—</div>
+            <div class="meter"><div id="single-bar" style="width:0%"></div></div>
+            <div class="out-sub" id="single-meta">Click "Run Prediction" to score the active vector.</div>
+            <div class="err" id="single-err" hidden></div>
+          </div>
+
+          <div class="card A2">
+            <small>Probability Breakdown</small>
+            <h3>Class Confidence</h3>
+            <div id="class-probs">No prediction run yet.</div>
+          </div>
+
+          <div class="card S">
+            <small>Reproducible Request</small>
+            <h3>Payload &amp; cURL</h3>
+            <pre id="single-curl">Loading...</pre>
+            <div class="btn-row">
+              <button class="btn sm ghost" id="copy-json" type="button">Copy JSON</button>
+              <button class="btn sm ghost" id="copy-curl" type="button">Copy cURL</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BATCH & CSV WORKSPACE -->
+    <section id="pane-batch" hidden>
+      <div class="grid-2">
+        <div class="card B">
+          <small>Bulk Scoring · POST /predict/batch</small>
+          <h3>Upload CSV or Generate Batch</h3>
+          <p>Provide CSV rows with 32 numeric columns (with or without header row), or generate up to 500 synthetic rows instantly.</p>
+          <label class="fl" for="csv-file">Upload CSV file</label>
+          <input class="f" id="csv-file" type="file" accept=".csv,text/csv">
+
+          <div class="btn-row">
+            <button class="btn sm" type="button" data-gen-batch="10">Generate 10 Rows</button>
+            <button class="btn sm" type="button" data-gen-batch="50">Generate 50 Rows</button>
+            <button class="btn sm ghost" type="button" data-gen-batch="200">Generate 200 Rows</button>
+            <button class="btn sm ghost" type="button" id="download-template">Download CSV Template</button>
+          </div>
+
+          <label class="fl" for="batch-json">JSON Payload Preview (<code>{"rows": [...]}</code>)</label>
+          <textarea class="f" id="batch-json" rows="9" placeholder='{"rows": [[...32 numbers...]]}'></textarea>
+
+          <div class="btn-row">
+            <button class="btn" id="run-batch" type="button">Score Batch</button>
+            <button class="btn ghost" id="export-csv" type="button" disabled>Export Scored CSV</button>
+          </div>
+          <div class="err" id="batch-err" hidden></div>
+        </div>
+
+        <div class="card S">
+          <small>Batch Results</small>
+          <h3>Summary &amp; Row Predictions</h3>
+          <div class="grid-3" style="margin-top:8px">
+            <div class="card A2" style="padding:14px;border-radius:18px">
+              <small>Rows Scored</small>
+              <div class="kpi" id="b-count" style="font-size:24px">—</div>
+            </div>
+            <div class="card B2" style="padding:14px;border-radius:18px">
+              <small>High Risk</small>
+              <div class="kpi" id="b-high" style="font-size:24px">—</div>
+            </div>
+            <div class="card A" style="padding:14px;border-radius:18px">
+              <small>Latency</small>
+              <div class="kpi" id="b-lat" style="font-size:24px">—</div>
+            </div>
+          </div>
+
+          <div class="tbl-wrap" style="max-height:420px;overflow-y:auto">
+            <table class="tbl">
+              <thead>
+                <tr><th>#</th><th>Label</th><th>Confidence</th><th>Risk Prob</th><th>Tier</th></tr>
+              </thead>
+              <tbody id="batch-tbody">
+                <tr><td colspan="5">Run a batch prediction to view scored rows.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    Predictify.renderHeader('/predict-studio');
+
+    let featureSpecs = [];
+    let presets = {};
+    let currentVector = [];
+    let activeGroup = 'All';
+    let lastBatchResult = null;
+    let lastBatchRows = [];
+
+    const tabSingleBtn = document.getElementById('tab-single-btn');
+    const tabBatchBtn = document.getElementById('tab-batch-btn');
+    const paneSingle = document.getElementById('pane-single');
+    const paneBatch = document.getElementById('pane-batch');
+
+    tabSingleBtn.addEventListener('click', () => {
+      tabSingleBtn.classList.add('on');
+      tabBatchBtn.classList.remove('on');
+      paneSingle.hidden = false;
+      paneBatch.hidden = true;
+    });
+    tabBatchBtn.addEventListener('click', () => {
+      tabBatchBtn.classList.add('on');
+      tabSingleBtn.classList.remove('on');
+      paneBatch.hidden = false;
+      paneSingle.hidden = true;
+    });
+
+    const thresholdSlider = document.getElementById('threshold-slider');
+    thresholdSlider.addEventListener('input', () => {
+      document.getElementById('threshold-val').textContent = Number(thresholdSlider.value).toFixed(2);
+      updateSnippet();
+    });
+
+    function renderFeatureCards() {
+      const needle = document.getElementById('feat-search').value.trim().toLowerCase();
+      const grid = document.getElementById('features-grid');
+      grid.innerHTML = '';
+
+      featureSpecs.forEach((spec, idx) => {
+        const matchGroup = activeGroup === 'All' || spec.group === activeGroup;
+        const matchText = !needle ||
+          spec.name.toLowerCase().includes(needle) ||
+          spec.label.toLowerCase().includes(needle) ||
+          spec.group.toLowerCase().includes(needle) ||
+          spec.description.toLowerCase().includes(needle);
+
+        const card = document.createElement('div');
+        card.className = 'card S';
+        card.style.padding = '14px';
+        card.style.borderRadius = '18px';
+        if (!matchGroup || !matchText) card.style.display = 'none';
+
+        const val = currentVector[idx] ?? spec.default;
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+            <small>${Predictify.escapeHtml(spec.group)} · #${idx + 1}</small>
+            <code>${Predictify.escapeHtml(spec.name)}</code>
+          </div>
+          <label class="fl" for="f-input-${idx}">${Predictify.escapeHtml(spec.label)}</label>
+          <input class="f" id="f-input-${idx}" type="number" step="${spec.step}" min="${spec.min}" max="${spec.max}" value="${val}">
+          <div style="font-size:11px;opacity:.72;margin-top:2px">${Predictify.escapeHtml(spec.description)} (${spec.min}–${spec.max})</div>
+        `;
+
+        const inputEl = card.querySelector('input');
+        inputEl.addEventListener('input', () => {
+          currentVector[idx] = Number(inputEl.value);
+          updateSnippet();
+        });
+        grid.appendChild(card);
+      });
+    }
+
+    function updateSnippet() {
+      const payload = {
+        features: currentVector.map((v) => Number.isFinite(v) ? v : 0),
+        threshold: Number(thresholdSlider.value),
+      };
+      const jsonStr = JSON.stringify(payload);
+      document.getElementById('single-curl').textContent =
+        `curl -X POST ${window.location.origin}/predict \\\n` +
+        ` -H "Content-Type: application/json" \\\n` +
+        ` -d '${jsonStr}'`;
+    }
+
+    async function initSchema() {
+      const res = await fetch('/model/info');
+      const info = await res.json();
+      featureSpecs = info.feature_specs || [];
+      presets = info.presets || {};
+      currentVector = presets.low_risk ? [...presets.low_risk] : featureSpecs.map((s) => s.default);
+      renderFeatureCards();
+      updateSnippet();
+    }
+
+    document.getElementById('feat-search').addEventListener('input', renderFeatureCards);
+    document.querySelectorAll('#group-chips .chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        document.querySelector('#group-chips .chip.on').classList.remove('on');
+        chip.classList.add('on');
+        activeGroup = chip.dataset.group;
+        renderFeatureCards();
+      });
+    });
+
+    document.querySelectorAll('[data-load-preset]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const preset = btn.dataset.loadPreset;
+        const res = await fetch(`/api/sample?preset=${encodeURIComponent(preset)}`);
+        const data = await res.json();
+        currentVector = data.features;
+        renderFeatureCards();
+        updateSnippet();
+        Predictify.showToast(`Loaded "${preset}" 32-feature vector`);
+      });
+    });
+
+    document.getElementById('run-single').addEventListener('click', async () => {
+      const errEl = document.getElementById('single-err');
+      errEl.hidden = true;
+      for (let i = 0; i < currentVector.length; i++) {
+        if (!Number.isFinite(currentVector[i])) {
+          errEl.textContent = `Enter a valid number for ${featureSpecs[i]?.label || `feature ${i + 1}`}.`;
+          errEl.hidden = false;
+          return;
+        }
+      }
+      const btn = document.getElementById('run-single');
+      btn.disabled = true;
+      btn.textContent = 'Scoring...';
+      try {
+        const res = await Predictify.apiFetch('/predict', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            features: currentVector,
+            threshold: Number(thresholdSlider.value),
+          }),
+        });
+        const body = await res.json();
+        if (!res.ok) {
+          errEl.textContent = res.status === 401
+            ? 'Unauthorized (401): enter a valid X-API-Key in the top bar.'
+            : (typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail));
+          errEl.hidden = false;
+          return;
+        }
+        const riskPct = Math.round(body.positive_probability * 100);
+        document.getElementById('single-label').textContent =
+          `${(body.probability * 100).toFixed(1)}% · ${body.label}`;
+        document.getElementById('single-bar').style.width = `${Math.max(4, riskPct)}%`;
+        document.getElementById('single-meta').textContent =
+          `Positive risk probability: ${riskPct}% · Tier: ${body.risk_tier} · ${body.latency_ms} ms`;
+
+        const entries = Object.entries(body.class_probabilities || {});
+        document.getElementById('class-probs').innerHTML = entries.map(([cls, p]) => `
+          <div class="hbar">
+            <span>${Predictify.escapeHtml(cls)}</span>
+            <div class="hbar-track"><div class="hbar-fill" style="width:${Math.round(p * 100)}%"></div></div>
+            <code>${(p * 100).toFixed(1)}%</code>
+          </div>
+        `).join('');
+      } catch (_err) {
+        errEl.textContent = 'Could not reach /predict.';
+        errEl.hidden = false;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Run Prediction (32 features)';
+      }
+    });
+
+    document.getElementById('copy-json').addEventListener('click', async () => {
+      await navigator.clipboard.writeText(JSON.stringify({
+        features: currentVector,
+        threshold: Number(thresholdSlider.value),
+      }, null, 2));
+      Predictify.showToast('JSON payload copied');
+    });
+
+    document.getElementById('copy-curl').addEventListener('click', async () => {
+      await navigator.clipboard.writeText(document.getElementById('single-curl').textContent);
+      Predictify.showToast('cURL command copied');
+    });
+
+    // --- Batch & CSV logic ---
+    document.getElementById('download-template').addEventListener('click', () => {
+      if (!featureSpecs.length) return;
+      const header = featureSpecs.map((s) => s.name).join(',');
+      const row1 = (presets.low_risk || featureSpecs.map((s) => s.default)).join(',');
+      const row2 = (presets.high_risk || featureSpecs.map((s) => s.default)).join(',');
+      const blob = new Blob([`${header}\n${row1}\n${row2}\n`], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'predictify_32_features_template.csv';
+      a.click();
+    });
+
+    document.getElementById('csv-file').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const rows = [];
+      for (const line of lines) {
+        const parts = line.split(',').map((s) => s.trim());
+        const nums = parts.map(Number);
+        if (nums.some((n) => Number.isNaN(n))) {
+          continue; // Skip header line
+        }
+        rows.push(nums);
+      }
+      document.getElementById('batch-json').value = JSON.stringify({ rows });
+      Predictify.showToast(`Loaded ${rows.length} rows from ${file.name}`);
+    });
+
+    document.querySelectorAll('[data-gen-batch]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const count = Number(btn.dataset.genBatch);
+        const rows = [];
+        for (let i = 0; i < count; i++) {
+          const r = featureSpecs.map((s) => {
+            const val = s.mean + (Math.random() - 0.5) * 2.2 * Math.max(s.std, 0.5);
+            const clipped = Math.min(Math.max(val, s.min), s.max);
+            return s.step >= 1 ? Math.round(clipped) : Number(clipped.toFixed(2));
+          });
+          rows.push(r);
+        }
+        document.getElementById('batch-json').value = JSON.stringify({ rows });
+        Predictify.showToast(`Generated ${count} synthetic 32-feature rows`);
+      });
+    });
+
+    document.getElementById('run-batch').addEventListener('click', async () => {
+      const errEl = document.getElementById('batch-err');
+      errEl.hidden = true;
+      let parsed;
+      try {
+        parsed = JSON.parse(document.getElementById('batch-json').value);
+      } catch (_err) {
+        errEl.textContent = 'Invalid JSON format. Expected {"rows": [[...]]}.';
+        errEl.hidden = false;
+        return;
+      }
+      lastBatchRows = parsed.rows || [];
+      const btn = document.getElementById('run-batch');
+      btn.disabled = true;
+      btn.textContent = 'Scoring batch...';
+      try {
+        const res = await Predictify.apiFetch('/predict/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(parsed),
+        });
+        const body = await res.json();
+        if (!res.ok) {
+          errEl.textContent = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);
+          errEl.hidden = false;
+          return;
+        }
+        lastBatchResult = body;
+        document.getElementById('b-count').textContent = body.count;
+        document.getElementById('b-high').textContent = body.high_risk_count;
+        document.getElementById('b-lat').textContent = `${body.latency_ms} ms`;
+        document.getElementById('export-csv').disabled = false;
+
+        document.getElementById('batch-tbody').innerHTML = body.predictions.map((item, idx) => {
+          const tierCls = item.risk_tier === 'high' ? 'badge-high' : (item.risk_tier === 'medium' ? 'badge-med' : 'badge-low');
+          return `
+            <tr>
+              <td>${idx + 1}</td>
+              <td><strong>${Predictify.escapeHtml(item.label)}</strong></td>
+              <td>${(item.probability * 100).toFixed(1)}%</td>
+              <td>${(item.positive_probability * 100).toFixed(1)}%</td>
+              <td><span class="${tierCls}">${item.risk_tier}</span></td>
+            </tr>
+          `;
+        }).join('');
+      } catch (_err) {
+        errEl.textContent = 'Failed to reach /predict/batch.';
+        errEl.hidden = false;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Score Batch';
+      }
+    });
+
+    document.getElementById('export-csv').addEventListener('click', () => {
+      if (!lastBatchResult) return;
+      const lines = ['row_index,label,probability,positive_probability,risk_tier'];
+      lastBatchResult.predictions.forEach((p, idx) => {
+        lines.push(`${idx + 1},"${p.label}",${p.probability},${p.positive_probability},${p.risk_tier}`);
+      });
+      const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'predictify_batch_results.csv';
+      a.click();
+    });
+
+    initSchema();
+  </script>
+</body>
+</html>

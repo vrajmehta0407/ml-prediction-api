@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Predictify — ML Prediction Platform</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header id="app-header"></header>
+
+  <main class="wrap">
+    <main class="board" id="b">
+      <article class="pin A hero" data-tag="api" style="--h:255px">
+        <small>ML Prediction Platform · v2.0</small>
+        <h3>32-feature churn &amp; risk scoring in milliseconds.</h3>
+        <p>FastAPI + RandomForest behind Nginx and systemd. Multi-page operational suite with live telemetry.</p>
+        <div class="btn-row">
+          <a class="btn" href="/predict-studio">Open Studio</a>
+          <a class="btn" href="/docs">Swagger Docs</a>
+        </div>
+      </article>
+
+      <article class="pin B" data-tag="api" id="quick-predict-pin">
+        <small>Quick live demo · POST /predict</small>
+        <h3>Score an account in 1 click</h3>
+        <p>Pick a persona to load all 32 features and call the live endpoint, or customize all 32 inputs in Prediction Studio.</p>
+        <div class="btn-row">
+          <button class="btn sm" type="button" data-preset="low_risk">Low Risk</button>
+          <button class="btn sm" type="button" data-preset="borderline">Borderline</button>
+          <button class="btn sm" type="button" data-preset="high_risk">High Risk</button>
+          <button class="btn sm ghost" type="button" data-preset="random">Random</button>
+        </div>
+        <div class="out" id="quick-res" aria-live="polite">—</div>
+        <div class="out-sub" id="quick-meta">Select a preset above to run live inference.</div>
+        <div class="err" id="quick-err" hidden></div>
+      </article>
+
+      <article class="pin X" data-tag="ops">
+        <small>Live p95 latency</small>
+        <h3 id="latency-headline">— ms</h3>
+        <div class="bars" id="latency-bars" aria-hidden="true">
+          <i style="height:28%"></i><i style="height:40%"></i><i style="height:35%"></i>
+          <i style="height:48%"></i><i style="height:32%"></i><i style="height:36%"></i>
+          <i style="height:42%"></i><i style="height:30%"></i>
+        </div>
+        <div class="btn-row">
+          <a class="btn sm" href="/monitoring">Open Monitoring</a>
+        </div>
+      </article>
+
+      <article class="pin A2" data-tag="api">
+        <small>Operational workspaces</small>
+        <h3>6 live pages ready</h3>
+        <ul>
+          <li><a href="/predict-studio">Prediction Studio</a> — 32-feature editor + CSV batch</li>
+          <li><a href="/model-lab">Model Lab</a> — confusion matrix &amp; sensitivity</li>
+          <li><a href="/monitoring">Monitoring</a> — p50/p95/p99 logs &amp; load burst</li>
+          <li><a href="/api-console">API Console</a> — live endpoint &amp; codegen</li>
+          <li><a href="/deploy-center">Deploy Center</a> — AWS &amp; systemd readiness</li>
+        </ul>
+      </article>
+
+      <article class="pin B2" data-tag="model">
+        <small>Model card · 32 features</small>
+        <h3 id="model-title">Loading model...</h3>
+        <ul id="model-metrics">
+          <li>Fetching <code>GET /model/info</code>...</li>
+        </ul>
+        <div class="btn-row">
+          <a class="btn sm teal" href="/model-lab">Explore Model Lab</a>
+        </div>
+      </article>
+
+      <article class="pin A" data-tag="infra" style="--h:200px">
+        <small>Request pipeline</small>
+        <h3>Client → Nginx → Uvicorn → Model</h3>
+        <p>HTTPS terminates at Nginx with rate limiting. Uvicorn workers run under systemd and restart automatically.</p>
+        <div class="btn-row">
+          <a class="btn sm" href="/deploy-center">Deploy Center</a>
+        </div>
+      </article>
+
+      <article class="pin B" data-tag="infra">
+        <small>Runtime environment</small>
+        <h3>Health &amp; Capacity</h3>
+        <p><span class="ok" id="health-badge">checking...</span></p>
+        <p style="margin-top:10px" id="ops-summary">Loading runtime config...</p>
+      </article>
+
+      <article class="pin A2" data-tag="model">
+        <small>Top predictive drivers</small>
+        <h3>Feature Importance (Top 5)</h3>
+        <div id="top-importances">Loading...</div>
+      </article>
+
+      <article class="pin X" data-tag="api">
+        <small>API endpoints</small>
+        <h3>Core &amp; Ops Routes</h3>
+        <pre>GET  /health, /ready, /live
+GET  /model/info, /api/sample
+POST /predict, /predict/named
+POST /predict/batch (up to 500)
+POST /model/sensitivity
+GET  /api/telemetry, /metrics
+GET  /ops/config</pre>
+      </article>
+
+      <article class="pin B2" data-tag="ops">
+        <small>Live request trace</small>
+        <h3>Recent HTTP events</h3>
+        <pre id="live-logs">Loading telemetry...</pre>
+        <div class="btn-row">
+          <a class="btn sm ghost" href="/api-console">Test in API Console</a>
+        </div>
+      </article>
+    </main>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    const extraNav = `
+      <div class="topbar-row" style="margin-top:10px">
+        <input class="search" id="q" placeholder="Search pins, endpoints, metrics, features..." aria-label="Search pins">
+        <nav class="chips" style="margin-top:0" aria-label="Filter pins">
+          <button class="chip on" data-f="all">all</button>
+          <button class="chip" data-f="api">api</button>
+          <button class="chip" data-f="infra">infra</button>
+          <button class="chip" data-f="model">model</button>
+          <button class="chip" data-f="ops">ops</button>
+        </nav>
+      </div>
+    `;
+    Predictify.renderHeader('/', extraNav);
+
+    const q = document.getElementById('q');
+    const pins = [...document.querySelectorAll('.pin')];
+    let activeFilter = 'all';
+
+    function applyFilter() {
+      const needle = q.value.toLowerCase();
+      pins.forEach((pin) => {
+        const tagOk = activeFilter === 'all' || pin.dataset.tag === activeFilter;
+        const textOk = pin.textContent.toLowerCase().includes(needle);
+        pin.style.display = tagOk && textOk ? '' : 'none';
+      });
+    }
+    q.addEventListener('input', applyFilter);
+    document.querySelectorAll('.chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        document.querySelector('.chip.on').classList.remove('on');
+        chip.classList.add('on');
+        activeFilter = chip.dataset.f;
+        applyFilter();
+      });
+    });
+
+    async function loadBoardData() {
+      try {
+        const [infoRes, opsRes, telRes] = await Promise.all([
+          fetch('/model/info'),
+          fetch('/ops/config'),
+          fetch('/api/telemetry'),
+        ]);
+        if (infoRes.ok) {
+          const info = await infoRes.json();
+          document.getElementById('model-title').textContent = `${info.algorithm}`;
+          document.getElementById('model-metrics').innerHTML = [
+            `<li>Version: <strong>${info.model_version}</strong> (${info.features.length} features)</li>`,
+            `<li>Accuracy <strong>${info.metrics.accuracy}</strong> · F1 <strong>${info.metrics.f1}</strong> · ROC-AUC <strong>${info.metrics.roc_auc}</strong></li>`,
+            `<li>Trained on ${info.n_samples.toLocaleString()} rows (${info.trained_at.slice(0, 10)})</li>`,
+          ].join('');
+
+          const top5 = (info.feature_importances || []).slice(0, 5);
+          const maxImp = top5.length ? top5[0].importance : 1;
+          document.getElementById('top-importances').innerHTML = top5.map((item) => {
+            const pct = Math.max(8, Math.round((item.importance / maxImp) * 100));
+            return `
+              <div class="hbar">
+                <span>${Predictify.escapeHtml(item.label)}</span>
+                <div class="hbar-track"><div class="hbar-fill" style="width:${pct}%"></div></div>
+                <code>${(item.importance * 100).toFixed(1)}%</code>
+              </div>
+            `;
+          }).join('');
+        }
+
+        if (opsRes.ok) {
+          const ops = await opsRes.json();
+          document.getElementById('health-badge').textContent = `running · ${ops.model_version}`;
+          document.getElementById('ops-summary').innerHTML = `
+            Env: <code>${ops.app_env}</code> · Python ${ops.python_version}<br>
+            Auth: <code>${ops.api_key_enabled ? 'X-API-Key enforced' : 'Open demo'}</code> · Uptime ${Predictify.formatDuration(ops.uptime_seconds)}
+          `;
+        }
+
+        if (telRes.ok) {
+          const tel = await telRes.json();
+          document.getElementById('latency-headline').textContent = `${tel.latency_ms.p95.toFixed(1)} ms`;
+          const recent = (tel.recent_requests || []).slice(0, 12).reverse();
+          if (recent.length > 0) {
+            const maxLat = Math.max(...recent.map((r) => r.latency_ms), 5);
+            document.getElementById('latency-bars').innerHTML = recent
+              .map((r) => `<i style="height:${Math.max(14, Math.round((r.latency_ms / maxLat) * 100))}%"></i>`)
+              .join('');
+          }
+          const lines = (tel.recent_requests || []).slice(0, 6)
+            .map((r) => `${r.status_code} ${r.method.padEnd(4)} ${r.path} ${r.latency_ms.toFixed(1)}ms`);
+          document.getElementById('live-logs').textContent = lines.length ? lines.join('\n') : 'No traffic yet.';
+        }
+      } catch (_err) {
+        // Leave graceful placeholders if offline
+      }
+    }
+
+    document.querySelectorAll('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const preset = btn.dataset.preset;
+        const errEl = document.getElementById('quick-err');
+        const resEl = document.getElementById('quick-res');
+        const metaEl = document.getElementById('quick-meta');
+        errEl.hidden = true;
+        try {
+          const sampleRes = await fetch(`/api/sample?preset=${encodeURIComponent(preset)}`);
+          const sample = await sampleRes.json();
+          const predRes = await Predictify.apiFetch('/predict', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ features: sample.features }),
+          });
+          const body = await predRes.json();
+          if (!predRes.ok) {
+            errEl.textContent = predRes.status === 401
+              ? 'Unauthorized (401): enter a valid X-API-Key in the top bar.'
+              : (body.detail || `Error ${predRes.status}`);
+            errEl.hidden = false;
+            return;
+          }
+          resEl.textContent = `${(body.probability * 100).toFixed(1)}% · ${body.label}`;
+          metaEl.textContent = `Preset "${preset}" · Risk tier: ${body.risk_tier} · ${body.latency_ms} ms`;
+          loadBoardData();
+        } catch (_err) {
+          errEl.textContent = 'Could not reach API server.';
+          errEl.hidden = false;
+        }
+      });
+    });
+
+    loadBoardData();
+  </script>
+</body>
+</html>
